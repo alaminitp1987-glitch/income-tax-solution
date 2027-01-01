@@ -95,16 +95,16 @@
   section.hero > .profile-card .line { margin: 12px 0 !important; }
 }
 
-/* Final mobile card sizing: give credentials enough room for single-line entries */
+/* Final mobile card sizing: extend across the hero container for single-line credentials */
 @media screen and (max-width: 520px) {
   section.hero > .profile-card {
-    width: calc(100vw - 12px) !important;
+    width: calc(100% + 24px) !important;
     max-width: none !important;
     min-width: 0 !important;
-    align-self: center !important;
-    margin-left: 0 !important;
+    align-self: stretch !important;
+    margin-left: -12px !important;
     margin-right: 0 !important;
-    padding: 14px 12px !important;
+    padding: 14px 16px !important;
     box-sizing: border-box !important;
   }
   section.hero > .profile-card .profile-photo {
@@ -117,7 +117,7 @@
     margin: 6px 0 3px !important;
   }
   section.hero > .profile-card .profile-credentials {
-    font-size: 11px !important;
+    font-size: 12px !important;
     line-height: 1.5 !important;
     white-space: nowrap !important;
     overflow-wrap: normal !important;
