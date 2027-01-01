@@ -1,8 +1,9 @@
 import csv
+import hashlib
 import io
 import os
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from urllib.parse import quote
 
@@ -21,6 +22,21 @@ BUSINESS_WHATSAPP = os.getenv("BUSINESS_WHATSAPP", "")
 app = FastAPI(title=APP_TITLE)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 security = HTTPBasic()
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+    if request.url.scheme == "https" or request.headers.get("x-forwarded-proto", "").lower() == "https":
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    if request.url.path.startswith("/admin"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["X-Robots-Tag"] = "noindex, nofollow"
+    return response
 
 def db():
     if not DATABASE_URL:
@@ -41,15 +57,69 @@ def startup():
                     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
                 )
             """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS admin_login_attempts (
+                    ip_hash TEXT PRIMARY KEY,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    window_started TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+                    blocked_until TIMESTAMPTZ,
+                    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
 
-def require_admin(credentials: HTTPBasicCredentials = Depends(security)):
+def require_admin(request: Request, credentials: HTTPBasicCredentials = Depends(security)):
     if not ADMIN_USER or not ADMIN_PASSWORD:
         raise HTTPException(status_code=503, detail="Admin credentials are not configured.")
-    ok_user = secrets.compare_digest(credentials.username.encode(), ADMIN_USER.encode())
-    ok_pass = secrets.compare_digest(credentials.password.encode(), ADMIN_PASSWORD.encode())
-    if not (ok_user and ok_pass):
-        raise HTTPException(status_code=401, detail="Incorrect admin credentials",
-                            headers={"WWW-Authenticate": "Basic"})
+
+    # Hash the client IP before storing it; raw IP addresses are not retained in this table.
+    client_ip = request.client.host if request.client else "unknown"
+    ip_hash = hashlib.sha256(client_ip.encode("utf-8")).hexdigest()
+    now = datetime.now(timezone.utc)
+
+    with db() as conn:
+        attempt = conn.execute(
+            "SELECT blocked_until FROM admin_login_attempts WHERE ip_hash = %s",
+            (ip_hash,)
+        ).fetchone()
+        if attempt and attempt["blocked_until"] and attempt["blocked_until"] > now:
+            retry_seconds = max(1, int((attempt["blocked_until"] - now).total_seconds()))
+            raise HTTPException(
+                status_code=429,
+                detail="Too many failed login attempts. Please try again later.",
+                headers={"Retry-After": str(retry_seconds)}
+            )
+
+        ok_user = secrets.compare_digest(credentials.username.encode(), ADMIN_USER.encode())
+        ok_pass = secrets.compare_digest(credentials.password.encode(), ADMIN_PASSWORD.encode())
+
+        if not (ok_user and ok_pass):
+            conn.execute("""
+                INSERT INTO admin_login_attempts
+                    (ip_hash, attempts, window_started, blocked_until, updated_at)
+                VALUES (%s, 1, NOW(), NULL, NOW())
+                ON CONFLICT (ip_hash) DO UPDATE SET
+                    attempts = CASE
+                        WHEN admin_login_attempts.window_started < NOW() - INTERVAL '15 minutes'
+                        THEN 1 ELSE admin_login_attempts.attempts + 1 END,
+                    window_started = CASE
+                        WHEN admin_login_attempts.window_started < NOW() - INTERVAL '15 minutes'
+                        THEN NOW() ELSE admin_login_attempts.window_started END,
+                    blocked_until = CASE
+                        WHEN (CASE
+                            WHEN admin_login_attempts.window_started < NOW() - INTERVAL '15 minutes'
+                            THEN 1 ELSE admin_login_attempts.attempts + 1 END) >= 5
+                        THEN NOW() + INTERVAL '15 minutes' ELSE NULL END,
+                    updated_at = NOW()
+            """, (ip_hash,))
+            raise HTTPException(
+                status_code=401,
+                detail="Incorrect admin credentials",
+                headers={"WWW-Authenticate": "Basic"}
+            )
+
+        # Clear failed attempts after a successful authentication.
+        conn.execute("DELETE FROM admin_login_attempts WHERE ip_hash = %s", (ip_hash,))
+
     return credentials.username
 
 @app.get("/", response_class=HTMLResponse)
