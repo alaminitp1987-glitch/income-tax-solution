@@ -17,8 +17,9 @@ APP_TITLE = "Income Tax Solution"
 DATABASE_URL = os.getenv("DATABASE_URL", "")
 ADMIN_USER = os.getenv("ADMIN_USER", "")
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
-BUSINESS_WHATSAPP = os.getenv("BUSINESS_WHATSAPP", "8801687912578")
+BUSINESS_WHATSAPP = os.getenv("BUSINESS_WHATSAPP", "")
 app = FastAPI(title=APP_TITLE)
+app.mount("/static", StaticFiles(directory="static"), name="static")
 security = HTTPBasic()
 
 def db():
