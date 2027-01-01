@@ -1,16 +1,18 @@
+import base64
 import csv
 import hashlib
+import hmac
 import io
+import json
 import os
 import secrets
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Optional
 from urllib.parse import quote
 
 import psycopg
-from fastapi import FastAPI, Form, HTTPException, Request, Depends
+from fastapi import FastAPI, Form, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
-from fastapi.security import HTTPBasic, HTTPBasicCredentials
 from fastapi.staticfiles import StaticFiles
 from psycopg.rows import dict_row
 
@@ -21,7 +23,9 @@ ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 BUSINESS_WHATSAPP = os.getenv("BUSINESS_WHATSAPP", "")
 app = FastAPI(title=APP_TITLE)
 app.mount("/static", StaticFiles(directory="static"), name="static")
-security = HTTPBasic()
+ADMIN_SESSION_SECRET = os.getenv("ADMIN_SESSION_SECRET", ADMIN_PASSWORD)
+ADMIN_SESSION_COOKIE = "its_admin_session"
+ADMIN_SESSION_SECONDS = 30 * 60
 
 @app.middleware("http")
 async def add_security_headers(request: Request, call_next):
@@ -67,13 +71,51 @@ def startup():
                 )
             """)
 
-def require_admin(request: Request, credentials: HTTPBasicCredentials = Depends(security)):
+def _client_ip_hash(request: Request) -> str:
+    # Store only a one-way hash of the client IP in the login-throttling table.
+    client_ip = request.client.host if request.client else "unknown"
+    return hashlib.sha256(client_ip.encode("utf-8")).hexdigest()
+
+
+def _make_admin_session(username: str) -> str:
+    if not ADMIN_SESSION_SECRET:
+        raise HTTPException(status_code=503, detail="Admin session secret is not configured.")
+    payload = json.dumps({
+        "u": username,
+        "exp": int(datetime.now(timezone.utc).timestamp()) + ADMIN_SESSION_SECONDS,
+        "n": secrets.token_urlsafe(12)
+    }, separators=(",", ":")).encode("utf-8")
+    encoded = base64.urlsafe_b64encode(payload).rstrip(b"=").decode("ascii")
+    signature = hmac.new(ADMIN_SESSION_SECRET.encode("utf-8"), encoded.encode("ascii"), hashlib.sha256).hexdigest()
+    return encoded + "." + signature
+
+
+def _valid_admin_session(request: Request) -> bool:
+    token = request.cookies.get(ADMIN_SESSION_COOKIE, "")
+    if not token or "." not in token or not ADMIN_SESSION_SECRET:
+        return False
+    encoded, supplied_signature = token.rsplit(".", 1)
+    expected_signature = hmac.new(
+        ADMIN_SESSION_SECRET.encode("utf-8"), encoded.encode("ascii"), hashlib.sha256
+    ).hexdigest()
+    if not hmac.compare_digest(supplied_signature, expected_signature):
+        return False
+    try:
+        padded = encoded + "=" * (-len(encoded) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(padded.encode("ascii")))
+        return (
+            payload.get("u") == ADMIN_USER
+            and int(payload.get("exp", 0)) > int(datetime.now(timezone.utc).timestamp())
+        )
+    except (ValueError, TypeError, json.JSONDecodeError):
+        return False
+
+
+def _check_admin_credentials(username: str, password: str, request: Request):
     if not ADMIN_USER or not ADMIN_PASSWORD:
         raise HTTPException(status_code=503, detail="Admin credentials are not configured.")
 
-    # Hash the client IP before storing it; raw IP addresses are not retained in this table.
-    client_ip = request.client.host if request.client else "unknown"
-    ip_hash = hashlib.sha256(client_ip.encode("utf-8")).hexdigest()
+    ip_hash = _client_ip_hash(request)
     now = datetime.now(timezone.utc)
     retry_seconds = 0
     login_failed = False
@@ -87,9 +129,8 @@ def require_admin(request: Request, credentials: HTTPBasicCredentials = Depends(
         if attempt and attempt["blocked_until"] and attempt["blocked_until"] > now:
             retry_seconds = max(1, int((attempt["blocked_until"] - now).total_seconds()))
         else:
-            ok_user = secrets.compare_digest(credentials.username.encode(), ADMIN_USER.encode())
-            ok_pass = secrets.compare_digest(credentials.password.encode(), ADMIN_PASSWORD.encode())
-
+            ok_user = secrets.compare_digest(username.encode("utf-8"), ADMIN_USER.encode("utf-8"))
+            ok_pass = secrets.compare_digest(password.encode("utf-8"), ADMIN_PASSWORD.encode("utf-8"))
             if not (ok_user and ok_pass):
                 conn.execute("""
                     INSERT INTO admin_login_attempts
@@ -113,7 +154,7 @@ def require_admin(request: Request, credentials: HTTPBasicCredentials = Depends(
             else:
                 conn.execute("DELETE FROM admin_login_attempts WHERE ip_hash = %s", (ip_hash,))
 
-    # Raise only after the database context commits the failed-attempt record.
+    # Raise after the failed-attempt counter has committed.
     if retry_seconds:
         raise HTTPException(
             status_code=429,
@@ -121,12 +162,76 @@ def require_admin(request: Request, credentials: HTTPBasicCredentials = Depends(
             headers={"Retry-After": str(retry_seconds)}
         )
     if login_failed:
-        raise HTTPException(
-            status_code=401,
-            detail="Incorrect admin credentials",
-            headers={"WWW-Authenticate": "Basic"}
-        )
-    return credentials.username
+        raise HTTPException(status_code=401, detail="Incorrect username or password.")
+
+
+def _login_page(error: str = "") -> str:
+    safe_error = esc(error)
+    error_html = f'<p class="login-error">{safe_error}</p>' if safe_error else ""
+    return """<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Admin Login | Income Tax Solution</title><link rel="stylesheet" href="/static/style.css">
+<style>
+.login-wrap{min-height:100vh;display:grid;place-items:center;padding:24px;background:#f5f7fa}
+.login-card{width:min(100%,430px);background:#fff;padding:38px;border-radius:16px;box-shadow:0 12px 40px #10243a18}
+.login-card h1{font-size:28px;margin:10px 0}.login-card p{color:#64748b;line-height:1.6}
+.login-card label{display:block;margin:18px 0 6px;font-weight:600}
+.login-card input{width:100%;padding:13px;border:1px solid #d8dee8;border-radius:8px;font:inherit;box-sizing:border-box}
+.login-card button{width:100%;margin-top:24px;cursor:pointer}
+.login-error{padding:10px 12px;background:#fff1f0;color:#a32222!important;border-radius:8px}
+</style></head><body><main class="login-wrap"><section class="login-card">
+<span class="eyebrow">PRIVATE AREA</span><h1>Admin Login</h1>
+<p>Income Tax Solution — সুরক্ষিত অ্যাডমিন প্রবেশ</p>""" + error_html + """
+<form method="post" action="/admin/login">
+<label for="username">Username</label><input id="username" name="username" autocomplete="username" required maxlength="120">
+<label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" required>
+<button class="btn primary" type="submit">Login / প্রবেশ করুন</button>
+</form></section></main></body></html>"""
+
+
+def require_admin(request: Request):
+    if not _valid_admin_session(request):
+        raise HTTPException(status_code=303, headers={"Location": "/admin/login"})
+    return ADMIN_USER
+
+
+@app.get("/admin/login", response_class=HTMLResponse)
+def admin_login_page(request: Request):
+    if _valid_admin_session(request):
+        return RedirectResponse("/admin", status_code=303)
+    return HTMLResponse(_login_page())
+
+
+@app.post("/admin/login", response_class=HTMLResponse)
+def admin_login(request: Request, username: str = Form(...), password: str = Form(...)):
+    try:
+        _check_admin_credentials(username.strip(), password, request)
+    except HTTPException as exc:
+        if exc.status_code == 429:
+            return HTMLResponse(_login_page("Too many attempts. Please wait 15 minutes and try again."), status_code=429,
+                                headers={"Retry-After": exc.headers.get("Retry-After", "900")})
+        if exc.status_code == 401:
+            return HTMLResponse(_login_page("Incorrect username or password."), status_code=401)
+        raise
+
+    response = RedirectResponse("/admin", status_code=303)
+    response.set_cookie(
+        key=ADMIN_SESSION_COOKIE,
+        value=_make_admin_session(ADMIN_USER),
+        max_age=ADMIN_SESSION_SECONDS,
+        httponly=True,
+        secure=True,
+        samesite="strict",
+        path="/admin"
+    )
+    return response
+
+
+@app.post("/admin/logout")
+def admin_logout():
+    response = RedirectResponse("/admin/login", status_code=303)
+    response.delete_cookie(key=ADMIN_SESSION_COOKIE, path="/admin", secure=True, httponly=True, samesite="strict")
+    return response
 
 @app.get("/", response_class=HTMLResponse)
 def home():
@@ -155,7 +260,8 @@ def enquiry(full_name: str = Form(...), phone: str = Form(...),
     )
 
 @app.get("/admin", response_class=HTMLResponse)
-def admin(_: str = Depends(require_admin)):
+def admin(request: Request):
+    require_admin(request)
     with db() as conn:
         rows = conn.execute(
             "SELECT id, full_name, phone, service, message, created_at FROM enquiries ORDER BY created_at DESC LIMIT 500"
@@ -169,7 +275,8 @@ def admin(_: str = Depends(require_admin)):
     return template.replace("{{ROWS}}", rendered_rows or '<tr><td colspan="6">No enquiries yet.</td></tr>')
 
 @app.get("/admin/export.csv")
-def export_csv(_: str = Depends(require_admin)):
+def export_csv(request: Request):
+    require_admin(request)
     with db() as conn:
         rows = conn.execute(
             "SELECT id, full_name, phone, service, message, created_at FROM enquiries ORDER BY created_at DESC"
