@@ -65,3 +65,32 @@
     padding: 18px 22px !important;
   }
 }
+
+/* Responsive layout for scaled/narrow browser viewports */
+@media (max-width: 1100px) {
+  section.hero {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 22px !important;
+    padding-left: 18px !important;
+    padding-right: 18px !important;
+  }
+  section.hero > .hero-copy,
+  section.hero > .profile-card {
+    width: 100% !important;
+    max-width: none !important;
+    min-width: 0 !important;
+    box-sizing: border-box !important;
+  }
+  section.hero > .profile-card {
+    padding: 16px 24px !important;
+    margin: 0 !important;
+  }
+  section.hero > .profile-card .profile-photo {
+    width: 104px !important;
+    height: 104px !important;
+    margin-bottom: 8px !important;
+  }
+  section.hero > .profile-card .line { margin: 12px 0 !important; }
+}
