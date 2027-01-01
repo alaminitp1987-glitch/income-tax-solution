@@ -3,7 +3,7 @@ import hashlib
 import io
 import os
 import secrets
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Optional
 from urllib.parse import quote
 
@@ -75,51 +75,57 @@ def require_admin(request: Request, credentials: HTTPBasicCredentials = Depends(
     client_ip = request.client.host if request.client else "unknown"
     ip_hash = hashlib.sha256(client_ip.encode("utf-8")).hexdigest()
     now = datetime.now(timezone.utc)
+    retry_seconds = 0
+    login_failed = False
 
     with db() as conn:
         attempt = conn.execute(
             "SELECT blocked_until FROM admin_login_attempts WHERE ip_hash = %s",
             (ip_hash,)
         ).fetchone()
+
         if attempt and attempt["blocked_until"] and attempt["blocked_until"] > now:
             retry_seconds = max(1, int((attempt["blocked_until"] - now).total_seconds()))
-            raise HTTPException(
-                status_code=429,
-                detail="Too many failed login attempts. Please try again later.",
-                headers={"Retry-After": str(retry_seconds)}
-            )
+        else:
+            ok_user = secrets.compare_digest(credentials.username.encode(), ADMIN_USER.encode())
+            ok_pass = secrets.compare_digest(credentials.password.encode(), ADMIN_PASSWORD.encode())
 
-        ok_user = secrets.compare_digest(credentials.username.encode(), ADMIN_USER.encode())
-        ok_pass = secrets.compare_digest(credentials.password.encode(), ADMIN_PASSWORD.encode())
-
-        if not (ok_user and ok_pass):
-            conn.execute("""
-                INSERT INTO admin_login_attempts
-                    (ip_hash, attempts, window_started, blocked_until, updated_at)
-                VALUES (%s, 1, NOW(), NULL, NOW())
-                ON CONFLICT (ip_hash) DO UPDATE SET
-                    attempts = CASE
-                        WHEN admin_login_attempts.window_started < NOW() - INTERVAL '15 minutes'
-                        THEN 1 ELSE admin_login_attempts.attempts + 1 END,
-                    window_started = CASE
-                        WHEN admin_login_attempts.window_started < NOW() - INTERVAL '15 minutes'
-                        THEN NOW() ELSE admin_login_attempts.window_started END,
-                    blocked_until = CASE
-                        WHEN (CASE
+            if not (ok_user and ok_pass):
+                conn.execute("""
+                    INSERT INTO admin_login_attempts
+                        (ip_hash, attempts, window_started, blocked_until, updated_at)
+                    VALUES (%s, 1, NOW(), NULL, NOW())
+                    ON CONFLICT (ip_hash) DO UPDATE SET
+                        attempts = CASE
                             WHEN admin_login_attempts.window_started < NOW() - INTERVAL '15 minutes'
-                            THEN 1 ELSE admin_login_attempts.attempts + 1 END) >= 5
-                        THEN NOW() + INTERVAL '15 minutes' ELSE NULL END,
-                    updated_at = NOW()
-            """, (ip_hash,))
-            raise HTTPException(
-                status_code=401,
-                detail="Incorrect admin credentials",
-                headers={"WWW-Authenticate": "Basic"}
-            )
+                            THEN 1 ELSE admin_login_attempts.attempts + 1 END,
+                        window_started = CASE
+                            WHEN admin_login_attempts.window_started < NOW() - INTERVAL '15 minutes'
+                            THEN NOW() ELSE admin_login_attempts.window_started END,
+                        blocked_until = CASE
+                            WHEN (CASE
+                                WHEN admin_login_attempts.window_started < NOW() - INTERVAL '15 minutes'
+                                THEN 1 ELSE admin_login_attempts.attempts + 1 END) >= 5
+                            THEN NOW() + INTERVAL '15 minutes' ELSE NULL END,
+                        updated_at = NOW()
+                """, (ip_hash,))
+                login_failed = True
+            else:
+                conn.execute("DELETE FROM admin_login_attempts WHERE ip_hash = %s", (ip_hash,))
 
-        # Clear failed attempts after a successful authentication.
-        conn.execute("DELETE FROM admin_login_attempts WHERE ip_hash = %s", (ip_hash,))
-
+    # Raise only after the database context commits the failed-attempt record.
+    if retry_seconds:
+        raise HTTPException(
+            status_code=429,
+            detail="Too many failed login attempts. Please try again later.",
+            headers={"Retry-After": str(retry_seconds)}
+        )
+    if login_failed:
+        raise HTTPException(
+            status_code=401,
+            detail="Incorrect admin credentials",
+            headers={"WWW-Authenticate": "Basic"}
+        )
     return credentials.username
 
 @app.get("/", response_class=HTMLResponse)
