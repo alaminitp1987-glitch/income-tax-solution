@@ -94,3 +94,32 @@
   }
   section.hero > .profile-card .line { margin: 12px 0 !important; }
 }
+
+/* Final mobile card sizing: use viewport width rather than the narrow grid track */
+@media screen and (max-width: 520px) {
+  section.hero > .profile-card {
+    width: calc(100vw - 36px) !important;
+    max-width: none !important;
+    min-width: 0 !important;
+    align-self: center !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+    padding: 14px 18px !important;
+    box-sizing: border-box !important;
+  }
+  section.hero > .profile-card .profile-photo {
+    width: 100px !important;
+    height: 100px !important;
+    margin-bottom: 6px !important;
+  }
+  section.hero > .profile-card h2 {
+    font-size: 17px !important;
+    margin: 6px 0 3px !important;
+  }
+  section.hero > .profile-card .profile-credentials {
+    line-height: 1.35 !important;
+    margin: 0 !important;
+  }
+  section.hero > .profile-card .line { margin: 10px 0 !important; }
+  section.hero > .profile-card .muted { line-height: 1.4 !important; }
+}
