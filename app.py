@@ -1,0 +1,115 @@
+import csv
+import io
+import os
+import secrets
+from datetime import datetime, timezone
+from typing import Optional
+from urllib.parse import quote
+
+import psycopg
+from fastapi import FastAPI, Form, HTTPException, Request, Depends
+from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
+from fastapi.security import HTTPBasic, HTTPBasicCredentials
+from fastapi.staticfiles import StaticFiles
+from psycopg.rows import dict_row
+
+APP_TITLE = "Income Tax Solution"
+DATABASE_URL = os.getenv("DATABASE_URL", "")
+ADMIN_USER = os.getenv("ADMIN_USER", "")
+ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
+BUSINESS_WHATSAPP = os.getenv("BUSINESS_WHATSAPP", "8801687912578")
+app = FastAPI(title=APP_TITLE)
+security = HTTPBasic()
+
+def db():
+    if not DATABASE_URL:
+        raise RuntimeError("DATABASE_URL is not configured. Add your Neon PostgreSQL connection string.")
+    return psycopg.connect(DATABASE_URL, row_factory=dict_row)
+
+@app.on_event("startup")
+def startup():
+    if DATABASE_URL:
+        with db() as conn:
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS enquiries (
+                    id BIGSERIAL PRIMARY KEY,
+                    full_name TEXT NOT NULL,
+                    phone TEXT NOT NULL,
+                    service TEXT NOT NULL DEFAULT '',
+                    message TEXT NOT NULL DEFAULT '',
+                    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+                )
+            """)
+
+def require_admin(credentials: HTTPBasicCredentials = Depends(security)):
+    if not ADMIN_USER or not ADMIN_PASSWORD:
+        raise HTTPException(status_code=503, detail="Admin credentials are not configured.")
+    ok_user = secrets.compare_digest(credentials.username.encode(), ADMIN_USER.encode())
+    ok_pass = secrets.compare_digest(credentials.password.encode(), ADMIN_PASSWORD.encode())
+    if not (ok_user and ok_pass):
+        raise HTTPException(status_code=401, detail="Incorrect admin credentials",
+                            headers={"WWW-Authenticate": "Basic"})
+    return credentials.username
+
+@app.get("/", response_class=HTMLResponse)
+def home():
+    return open("templates/index.html", encoding="utf-8").read().replace(
+        "{{BUSINESS_WHATSAPP}}", BUSINESS_WHATSAPP
+    )
+
+@app.post("/enquiry")
+def enquiry(full_name: str = Form(...), phone: str = Form(...),
+            service: str = Form(""), message: str = Form(""),
+            consent: Optional[str] = Form(None)):
+    if not consent:
+        raise HTTPException(status_code=400, detail="Please provide consent before submitting.")
+    name, number = full_name.strip(), phone.strip()
+    if not name or not number or len(name) > 120 or len(number) > 40:
+        raise HTTPException(status_code=400, detail="Please enter a valid name and phone number.")
+    with db() as conn:
+        conn.execute(
+            "INSERT INTO enquiries (full_name, phone, service, message) VALUES (%s, %s, %s, %s)",
+            (name, number, service[:120], message[:2000])
+        )
+    text = f"Hello, I am {name}. I would like assistance with {service or 'income tax services'}. {message}"
+    return RedirectResponse(
+        f"https://wa.me/{BUSINESS_WHATSAPP}?text={quote(text)}",
+        status_code=303
+    )
+
+@app.get("/admin", response_class=HTMLResponse)
+def admin(_: str = Depends(require_admin)):
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT id, full_name, phone, service, message, created_at FROM enquiries ORDER BY created_at DESC LIMIT 500"
+        ).fetchall()
+    template = open("templates/admin.html", encoding="utf-8").read()
+    rendered_rows = "".join(
+        "<tr>" + "".join(f"<td>{esc(str(row[k] or ''))}</td>" for k in
+        ("id","full_name","phone","service","message","created_at")) + "</tr>"
+        for row in rows
+    )
+    return template.replace("{{ROWS}}", rendered_rows or '<tr><td colspan="6">No enquiries yet.</td></tr>')
+
+@app.get("/admin/export.csv")
+def export_csv(_: str = Depends(require_admin)):
+    with db() as conn:
+        rows = conn.execute(
+            "SELECT id, full_name, phone, service, message, created_at FROM enquiries ORDER BY created_at DESC"
+        ).fetchall()
+    output = io.StringIO()
+    writer = csv.writer(output)
+    writer.writerow(["ID","Name","Phone","Service","Message","Created at"])
+    for row in rows:
+        writer.writerow([row[k] for k in ("id","full_name","phone","service","message","created_at")])
+    output.seek(0)
+    return StreamingResponse(iter([output.getvalue()]), media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=enquiries.csv"})
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "database_configured": bool(DATABASE_URL)}
+
+def esc(value: str) -> str:
+    return (value.replace("&","&amp;").replace("<","&lt;").replace(">","&gt;")
+            .replace('"',"&quot;").replace("'","&#x27;"))
