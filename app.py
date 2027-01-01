@@ -98,14 +98,44 @@ def export_csv(_: str = Depends(require_admin)):
         rows = conn.execute(
             "SELECT id, full_name, phone, service, message, created_at FROM enquiries ORDER BY created_at DESC"
         ).fetchall()
-    output = io.StringIO()
+
+    # Excel opens UTF-8-BOM CSV files with Bangla text correctly.
+    output = io.StringIO(newline="")
     writer = csv.writer(output)
-    writer.writerow(["ID","Name","Phone","Service","Message","Created at"])
+    writer.writerow(["ID", "Name", "Phone", "Service", "Message", "Created at"])
+
     for row in rows:
-        writer.writerow([row[k] for k in ("id","full_name","phone","service","message","created_at")])
-    output.seek(0)
-    return StreamingResponse(iter([output.getvalue()]), media_type="text/csv",
-        headers={"Content-Disposition": "attachment; filename=enquiries.csv"})
+        phone = str(row["phone"] or "")
+        # Force digit-only phone numbers to remain text in Excel, preserving a leading zero.
+        # Non-digit phone values are apostrophe-prefixed to prevent spreadsheet formula execution.
+        if phone.isdigit():
+            phone_cell = f'="{phone}"'
+        elif phone[:1] in ("=", "+", "-", "@", "\t", "\r"):
+            phone_cell = "'" + phone
+        else:
+            phone_cell = phone
+
+        values = [
+            row["id"],
+            row["full_name"],
+            phone_cell,
+            row["service"],
+            row["message"],
+            row["created_at"].isoformat() if row["created_at"] else "",
+        ]
+        # Protect other user-entered text cells against CSV formula injection.
+        for index in (1, 3, 4):
+            value = str(values[index] or "")
+            if value[:1] in ("=", "+", "-", "@", "\t", "\r"):
+                values[index] = "'" + value
+        writer.writerow(values)
+
+    csv_bytes = output.getvalue().encode("utf-8-sig")
+    return StreamingResponse(
+        iter([csv_bytes]),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="income-tax-enquiries.csv"'}
+    )
 
 @app.get("/health")
 def health():
