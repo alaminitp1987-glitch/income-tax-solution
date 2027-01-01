@@ -43,3 +43,25 @@
   section.hero > .profile-card .line { margin: 10px 0 !important; }
   section.hero > .profile-card .muted { line-height: 1.4 !important; }
 }
+
+/* Tablet and phone widths: remove the 520px profile-card cap */
+@media (max-width: 850px) {
+  section.hero {
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
+    gap: 22px !important;
+    padding-left: 18px !important;
+    padding-right: 18px !important;
+  }
+  section.hero > .profile-card {
+    display: block !important;
+    width: 100% !important;
+    max-width: none !important;
+    min-width: 0 !important;
+    margin: 0 !important;
+    justify-self: stretch !important;
+    box-sizing: border-box !important;
+    padding: 18px 22px !important;
+  }
+}
