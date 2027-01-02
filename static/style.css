@@ -151,3 +151,21 @@
     letter-spacing: -0.25px !important;
   }
 }
+
+
+/* Final mobile profile-card size adjustment only */
+@media (max-width: 850px) {
+  .hero > .profile-card {
+    width: 78vw !important;
+    max-width: 440px !important;
+    min-height: 480px !important;
+    padding: 22px 20px 26px !important;
+  }
+}
+@media (max-width: 420px) {
+  .hero > .profile-card {
+    width: 88vw !important;
+    min-height: 470px !important;
+    padding: 20px 16px 24px !important;
+  }
+}
