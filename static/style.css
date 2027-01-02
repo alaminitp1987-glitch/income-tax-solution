@@ -69,3 +69,51 @@
     letter-spacing: -0.25px !important;
   }
 }
+
+
+/* Profile card refinement: centered portrait, tighter spacing, slightly taller card */
+.profile-card {
+  min-height: 520px;
+  padding-top: 30px;
+  padding-bottom: 30px;
+}
+.profile-card .profile-photo {
+  display: block;
+  margin: 0 auto 14px !important;
+}
+.profile-card h2 {
+  margin-top: 5px !important;
+  margin-bottom: 5px !important;
+}
+.profile-card .profile-credentials {
+  line-height: 1.55 !important;
+}
+.profile-card .line {
+  margin-top: 17px !important;
+  margin-bottom: 17px !important;
+}
+.profile-card .muted {
+  line-height: 1.6 !important;
+}
+@media (max-width: 850px) {
+  .hero > .profile-card {
+    min-height: 510px !important;
+    padding-top: 25px !important;
+    padding-bottom: 30px !important;
+  }
+  .hero > .profile-card .profile-photo {
+    display: block !important;
+    margin: 0 auto 12px !important;
+  }
+  .hero > .profile-card h2 {
+    margin-top: 5px !important;
+    margin-bottom: 4px !important;
+  }
+  .hero > .profile-card .profile-credentials {
+    line-height: 1.5 !important;
+  }
+  .hero > .profile-card .line {
+    margin-top: 15px !important;
+    margin-bottom: 15px !important;
+  }
+}
