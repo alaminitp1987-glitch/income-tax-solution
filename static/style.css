@@ -32,3 +32,8 @@
 .hero > .profile-card .muted {
   color: #46515d !important;
 }
+
+/* Increase only the services-section eyebrow text by 4px */
+.section-head > .eyebrow {
+  font-size: 15px !important;
+}
