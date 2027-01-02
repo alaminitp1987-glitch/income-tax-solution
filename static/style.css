@@ -169,3 +169,15 @@
     padding: 20px 16px 24px !important;
   }
 }
+
+
+/* Requested profile card dimensions */
+@media (max-width: 850px) {
+  .hero > .profile-card {
+    width: 400px !important;
+    max-width: calc(100vw - 24px) !important;
+    height: 480px !important;
+    min-height: 480px !important;
+    box-sizing: border-box !important;
+  }
+}
