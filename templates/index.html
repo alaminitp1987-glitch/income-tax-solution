@@ -27,4 +27,25 @@
 <label><span data-bn="বিস্তারিত (ঐচ্ছিক)" data-en="Details (Optional)">বিস্তারিত (ঐচ্ছিক)</span><textarea name="message" rows="4" maxlength="2000" placeholder="আপনার প্রশ্ন বা প্রয়োজন সংক্ষেপে লিখুন"></textarea></label>
 <label class="consent"><input type="checkbox" name="consent" value="yes" required> I consent to storing my information so that you can respond to and manage my enquiry.</label>
 <button class="btn primary" type="submit" data-bn="Enquiry পাঠান" data-en="Submit Enquiry">Enquiry পাঠান</button></form></section></main>
-<footer><b>INCOME TAX SOLUTION</b><span>© 2027 Md. Al-Amin Hosen. All rights reserved.</span><a href="/admin">Admin</a></footer></body></html>
+<footer><b>INCOME TAX SOLUTION</b><span>© 2027 Md. Al-Amin Hosen. All rights reserved.</span><a href="/admin">Admin</a></footer><script>
+(function () {
+  const toggle = document.getElementById("langToggle");
+  if (!toggle) return;
+  let currentLanguage = "bn";
+  function setLanguage(language) {
+    currentLanguage = language;
+    document.documentElement.lang = language;
+    document.querySelectorAll("[data-bn][data-en]").forEach(function (element) {
+      element.textContent = element.getAttribute("data-" + language);
+    });
+    document.querySelectorAll("[data-placeholder-bn][data-placeholder-en]").forEach(function (element) {
+      element.placeholder = element.getAttribute("data-placeholder-" + language);
+    });
+    toggle.textContent = language === "bn" ? "English" : "বাংলা";
+  }
+  toggle.addEventListener("click", function () {
+    setLanguage(currentLanguage === "bn" ? "en" : "bn");
+  });
+  setLanguage("bn");
+})();
+</script></body></html>
