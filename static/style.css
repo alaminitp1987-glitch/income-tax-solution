@@ -89,3 +89,16 @@
     font-size: 17px;
   }
 }
+
+
+/* Keep the enquiry service dropdown options regular-weight.
+   The initial placeholder remains bold for visual distinction. */
+select[name="service"] {
+  font-weight: 700;
+}
+select[name="service"] option {
+  font-weight: 400 !important;
+}
+select[name="service"] option:first-child {
+  font-weight: 700 !important;
+}
