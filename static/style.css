@@ -22,3 +22,13 @@
     max-width: calc(100vw - 24px) !important;
   }
 }
+
+/* Improve readability of text inside the profile card only */
+.hero > .profile-card h2,
+.hero > .profile-card .profile-credentials strong {
+  color: #172635 !important;
+}
+.hero > .profile-card .profile-credentials,
+.hero > .profile-card .muted {
+  color: #46515d !important;
+}
