@@ -47,3 +47,21 @@
     line-height: 1.5 !important;
   }
 }
+
+/* Profile card: wider mobile card and keep both credential entries on one line */
+@media screen and (max-width: 850px) {
+  html body main > section.hero > .profile-card {
+    width: 98vw !important;
+    max-width: 620px !important;
+    padding: 16px 12px !important;
+    margin-left: 0 !important;
+    margin-right: 0 !important;
+    box-sizing: border-box !important;
+  }
+  html body main > section.hero > .profile-card .profile-credentials {
+    white-space: nowrap !important;
+    font-size: 13px !important;
+    line-height: 1.45 !important;
+    letter-spacing: -0.15px !important;
+  }
+}
