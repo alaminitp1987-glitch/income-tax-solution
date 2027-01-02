@@ -21,6 +21,7 @@ DATABASE_URL = os.getenv("DATABASE_URL", "")
 ADMIN_USER = os.getenv("ADMIN_USER", "")
 ADMIN_PASSWORD = os.getenv("ADMIN_PASSWORD", "")
 BUSINESS_WHATSAPP = os.getenv("BUSINESS_WHATSAPP", "")
+META_PIXEL_ID = os.getenv("META_PIXEL_ID", "").strip()
 app = FastAPI(title=APP_TITLE)
 app.mount("/static", StaticFiles(directory="static"), name="static")
 ADMIN_SESSION_SECRET = os.getenv("ADMIN_SESSION_SECRET", ADMIN_PASSWORD)
@@ -235,9 +236,19 @@ def admin_logout():
 
 @app.get("/", response_class=HTMLResponse)
 def home():
-    return open("templates/index.html", encoding="utf-8").read().replace(
-        "{{BUSINESS_WHATSAPP}}", BUSINESS_WHATSAPP
-    )
+    pixel_code = ""
+    if META_PIXEL_ID.isdigit():
+        pixel_code = f"""<!-- Meta Pixel -->
+<script>
+!function(f,b,e,v,n,t,s){{if(f.fbq)return;n=f.fbq=function(){{n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)}};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}}(window, document,'script','https://connect.facebook.net/en_US/fbevents.js');
+fbq('init', '{META_PIXEL_ID}');
+fbq('track', 'PageView');
+</script>
+<noscript><img height="1" width="1" style="display:none" src="https://www.facebook.com/tr?id={META_PIXEL_ID}&ev=PageView&noscript=1"/></noscript>
+<!-- End Meta Pixel -->"""
+    return (open("templates/index.html", encoding="utf-8").read()
+        .replace("{{BUSINESS_WHATSAPP}}", BUSINESS_WHATSAPP)
+        .replace("{{META_PIXEL_CODE}}", pixel_code))
 
 @app.post("/enquiry")
 def enquiry(full_name: str = Form(...), phone: str = Form(...),
@@ -254,10 +265,11 @@ def enquiry(full_name: str = Form(...), phone: str = Form(...),
             (name, number, service[:120], message[:2000])
         )
     text = f"Hello, I am {name}. I would like assistance with {service or 'income tax services'}. {message}"
-    return RedirectResponse(
-        f"https://wa.me/{BUSINESS_WHATSAPP}?text={quote(text)}",
-        status_code=303
-    )
+    whatsapp_url = f"https://wa.me/{BUSINESS_WHATSAPP}?text={quote(text)}"
+    if META_PIXEL_ID.isdigit():
+        safe_url = whatsapp_url.replace("&", "&amp;").replace('"', "&quot;")
+        return HTMLResponse(f"""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Enquiry received | Income Tax Solution</title></head><body style="font-family:Arial,sans-serif;background:#f4f6f8;color:#17345f;display:grid;place-items:center;min-height:90vh;text-align:center"><main style="background:white;padding:32px;border-radius:14px;max-width:520px;box-shadow:0 8px 30px #10243a18"><h2>Thank you! Your enquiry has been received.</h2><p>You will be redirected to WhatsApp shortly to continue the conversation.</p><a href="{safe_url}" style="display:inline-block;background:#c99a48;color:#10243a;padding:12px 20px;border-radius:7px;text-decoration:none;font-weight:bold">Continue to WhatsApp</a></main><script>!function(f,b,e,v,n,t,s){{if(f.fbq)return;n=f.fbq=function(){{n.callMethod?n.callMethod.apply(n,arguments):n.queue.push(arguments)}};if(!f._fbq)f._fbq=n;n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}}(window,document,'script','https://connect.facebook.net/en_US/fbevents.js');fbq('init','{META_PIXEL_ID}');fbq('track','Lead');setTimeout(function(){{window.location.href="{safe_url}"}},2200);</script></body></html>""")
+    return RedirectResponse(whatsapp_url, status_code=303)
 
 @app.get("/admin", response_class=HTMLResponse)
 def admin(request: Request):
