@@ -65,3 +65,23 @@
     letter-spacing: -0.15px !important;
   }
 }
+
+/* Final card width adjustment for narrow/zoomed phone viewports */
+@media screen and (max-width: 850px) {
+  html body main > section.hero > .profile-card {
+    width: 112vw !important;
+    max-width: 680px !important;
+    min-width: 0 !important;
+    position: relative !important;
+    left: 50% !important;
+    transform: translateX(-50%) !important;
+    padding: 14px 16px !important;
+    box-sizing: border-box !important;
+  }
+  html body main > section.hero > .profile-card .profile-credentials {
+    white-space: nowrap !important;
+    font-size: 12.5px !important;
+    line-height: 1.4 !important;
+    letter-spacing: -0.2px !important;
+  }
+}
